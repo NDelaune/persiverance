@@ -1,0 +1,36 @@
+# Local runtime data
+data/
+dist/
+*.db
+*.db-wal
+*.db-shm
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Tests
+.pytest_cache/
+tests/_pytest_cache/
+tests/_runs/
+tests/_api/
+tests/_tmp_probe/
+pytest-cache-files-*/
+.test-tmp/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local tooling
+.ptc-repl-*
+
+# Local environment
+.env
+.env.*
+!/.env.example

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <meta name="theme-color" content="#0a0c10">
+  <title>Perseverance — Autonomous Workflow Studio</title>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <svg class="svg-sprite" aria-hidden="true">
+    <symbol id="i-bolt" viewBox="0 0 24 24"><path d="M13 2 3 14h9l-1 8 10-12h-9l1-8Z"/></symbol>
+    <symbol id="i-sparkles" viewBox="0 0 24 24"><path d="m12 3 1.9 5.1L19 10l-5.1 1.9L12 17l-1.9-5.1L5 10l5.1-1.9L12 3Z"/><path d="m19 15 .9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15Z"/></symbol>
+    <symbol id="i-agent" viewBox="0 0 24 24"><rect x="4" y="7" width="16" height="12" rx="3"/><path d="M9 12h.01M15 12h.01M9 16h6M12 7V3M8 3h8"/></symbol>
+    <symbol id="i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></symbol>
+    <symbol id="i-memory" viewBox="0 0 24 24"><path d="m12 3 9 5-9 5-9-5 9-5Z"/><path d="m3 13 9 5 9-5M3 17l9 5 9-5"/></symbol>
+    <symbol id="i-branch" viewBox="0 0 24 24"><circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="12" r="2"/><path d="M8 5h3a3 3 0 0 1 3 3v1a3 3 0 0 0 3 3M8 19h3a3 3 0 0 0 3-3v-1a3 3 0 0 1 3-3"/></symbol>
+    <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 5-6-5-6M8 6l-5 6 5 6M14 4l-4 16"/></symbol>
+    <symbol id="i-file" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6Z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></symbol>
+    <symbol id="i-loop" viewBox="0 0 24 24"><path d="M17 2l4 4-4 4"/><path d="M3 11V9a4 4 0 0 1 4-4h14M7 22l-4-4 4-4"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></symbol>
+    <symbol id="i-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></symbol>
+    <symbol id="i-heal" viewBox="0 0 24 24"><path d="M20.8 4.6a5.5 5.5 0 0 0-7.8 0L12 5.7l-1.1-1.1a5.5 5.5 0 0 0-7.8 7.8l1.1 1.1L12 21l7.8-7.5 1.1-1.1a5.5 5.5 0 0 0-.1-7.8Z"/><path d="M3.5 12h5l1.5-3 3 6 1.5-3h6"/></symbol>
+    <symbol id="i-user" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/><path d="m16 16 2 2 3-3"/></symbol>
+    <symbol id="i-chart" viewBox="0 0 24 24"><path d="M3 3v18h18"/><path d="M7 16v-4M12 16V8M17 16v-7"/></symbol>
+    <symbol id="i-output" viewBox="0 0 24 24"><path d="M4 12v7a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-7"/><path d="M12 16V2M7 7l5-5 5 5"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="m6 3 15 9-15 9V3Z"/></symbol>
+    <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+    <symbol id="i-undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></symbol>
+    <symbol id="i-redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></symbol>
+    <symbol id="i-fit" viewBox="0 0 24 24"><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/></symbol>
+    <symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6M11 8v6"/></symbol>
+    <symbol id="i-zoom-out" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4M8 11h6"/></symbol>
+    <symbol id="i-close" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m20 6-11 11-5-5"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 15H6L5 6M10 11v6M14 11v6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="i-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1-2.8 2.8-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.6v.2h-4v-.2a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1L4.2 17l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.6-1H2.8v-4H3a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9L4.2 7 7 4.2l.1.1a1.7 1.7 0 0 0 1.9.3 1.7 1.7 0 0 0 1-1.6v-.2h4V3a1.7 1.7 0 0 0 1 1.6 1.7 1.7 0 0 0 1.9-.3l.1-.1L19.8 7l-.1.1a1.7 1.7 0 0 0-.3 1.9 1.7 1.7 0 0 0 1.6 1h.2v4H21a1.7 1.7 0 0 0-1.6 1Z"/></symbol>
+    <symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+    <symbol id="i-command" viewBox="0 0 24 24"><path d="M9 6V5a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3v14a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6Z"/></symbol>
+    <symbol id="i-layers" viewBox="0 0 24 24"><path d="m12 2 9 5-9 5-9-5 9-5Z"/><path d="m3 12 9 5 9-5M3 17l9 5 9-5"/></symbol>
+<symbol id="i-panel" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0Z"/><path d="M12 9v4M12 17h.01"/></symbol>
+    <symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5M12 7v5l3.5 2"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.2L3 16M3 12a9 9 0 0 1 15.5-6.2L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></symbol>
+    <symbol id="i-flag" viewBox="0 0 24 24"><path d="M5 22V3M5 4h12l-2.5 4L17 12H5"/></symbol>
+  </svg>
+
+  <div class="app" id="app">
+    <header class="topbar">
+      <div class="brand">
+        <button class="brand-mark" id="sidebar-toggle" type="button" aria-label="Toggle node library" title="Node library">
+          <svg viewBox="0 0 40 40"><path d="M20 2 36 11v18L20 38 4 29V11L20 2Z"/><path d="M13 27V13h8.2a4.6 4.6 0 0 1 0 9.2H16"/></svg>
+        </button>
+        <span class="brand-copy"><span class="brand-name">PERSEVERANCE</span><span class="brand-sub">workflow engineering studio</span></span>
+      </div>
+      <div class="workflow-head">
+        <div class="workflow-crumb"><span class="crumb-root">Workspace</span><span class="crumb-slash">/</span>
+          <input id="workflow-name" class="workflow-name" value="Loading…" aria-label="Workflow name" spellcheck="false">
+        </div>
+        <div class="save-line"><span id="save-dot" class="save-dot"></span><span id="save-state">Connecting</span></div>
+      </div>
+      <nav class="topbar-actions" aria-label="Workspace actions">
+        <button class="tb-btn" id="workflow-menu-btn" title="Workflow actions"><svg class="icon"><use href="#i-more"/></svg><span>Workflow</span></button>
+        <button class="tb-btn" data-open="templates"><svg class="icon"><use href="#i-layers"/></svg><span>Templates</span></button>
+        <button class="tb-btn" data-open="memory"><svg class="icon"><use href="#i-memory"/></svg><span>Memory</span></button>
+        <button class="tb-btn" data-open="history"><svg class="icon"><use href="#i-clock"/></svg><span>Runs</span></button>
+        <button class="tb-btn tb-ai" data-open="architect"><svg class="icon"><use href="#i-sparkles"/></svg><span>AI Architect</span></button>
+        <button class="run-btn" id="run-button"><svg class="icon"><use href="#i-play"/></svg><span>Run workflow</span><kbd>⌘↵</kbd></button>
+      </nav>
+    </header>
+
+    <main class="shell" id="shell">
+      <aside class="sidebar" id="sidebar">
+        <div class="side-tabs" role="tablist">
+          <button class="side-tab active" data-side="library" role="tab" aria-selected="true">Node library</button>
+          <button class="side-tab" data-side="workflows" role="tab" aria-selected="false">Workflows</button>
+        </div>
+        <div class="side-panel" id="side-library">
+          <div class="side-search">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input id="node-search" type="search" placeholder="Find a node…" autocomplete="off">
+            <kbd>/</kbd>
+          </div>
+          <div class="library" id="node-library"></div>
+          <div class="side-footnote"><svg class="icon"><use href="#i-plus"/></svg> Click to add · drag onto canvas</div>
+        </div>
+        <div class="side-panel" id="side-workflows" hidden>
+          <div class="side-search">
+            <svg class="icon"><use href="#i-search"/></svg>
+            <input id="workflow-search" type="search" placeholder="Search workflows…" autocomplete="off">
+          </div>
+          <button class="new-workflow" id="new-workflow"><svg class="icon"><use href="#i-plus"/></svg>New blank workflow</button>
+          <button class="new-workflow new-workflow-ghost" id="import-workflow"><svg class="icon"><use href="#i-file"/></svg>Import workflow JSON</button>
+          <div class="workflow-list" id="workflow-list"></div>
+        </div>
+        <div class="system-card" id="system-card">
+          <div class="system-head"><span class="system-pulse"></span><span>Local runtime</span><span class="system-version" id="system-version">v1.0</span></div>
+          <div class="system-row"><span>Execution</span><b id="sys-engine">Python · stdlib</b></div>
+          <div class="system-row"><span>Local AI</span><b id="sys-ai">Checking…</b></div>
+          <div class="system-row"><span>Memory</span><b id="sys-memory">0 items</b></div>
+        </div>
+      </aside>
+
+      <section class="stage">
+        <div class="stage-toolbar">
+          <div class="tool-group">
+            <button class="tool-btn" id="undo-btn" title="Undo (Ctrl+Z)"><svg class="icon"><use href="#i-undo"/></svg></button>
+            <button class="tool-btn" id="redo-btn" title="Redo (Ctrl+Shift+Z)"><svg class="icon"><use href="#i-redo"/></svg></button>
+            <span class="tool-divider"></span>
+            <button class="tool-btn" id="add-node-btn" title="Add node"><svg class="icon"><use href="#i-plus"/></svg><span>Add node</span></button>
+            <button class="tool-btn icon-only" id="palette-btn" title="Command palette (Ctrl K)"><svg class="icon"><use href="#i-command"/></svg></button>
+            <span class="tool-divider"></span>
+            <button class="tool-btn" id="auto-layout-btn" title="Auto-layout (Ctrl Shift L)"><svg class="icon"><use href="#i-layers"/></svg><span>Auto-layout</span></button>
+            <button class="tool-btn" id="audit-btn" title="Review workflow"><svg class="icon"><use href="#i-shield"/></svg><span>Review</span></button>
+          </div>
+          <div class="canvas-title" id="canvas-title"><span class="canvas-live"></span>Live graph <span class="canvas-meta" id="canvas-meta">0 nodes · 0 links</span></div>
+          <div class="tool-group">
+            <button class="tool-btn icon-only" id="zoom-out-btn" title="Zoom out"><svg class="icon"><use href="#i-zoom-out"/></svg></button>
+            <button class="zoom-value" id="zoom-value" title="Reset zoom">100%</button>
+            <button class="tool-btn icon-only" id="zoom-in-btn" title="Zoom in"><svg class="icon"><use href="#i-zoom-in"/></svg></button>
+            <span class="tool-divider"></span>
+            <button class="tool-btn icon-only" id="fit-btn" title="Fit graph"><svg class="icon"><use href="#i-fit"/></svg></button>
+            <button class="tool-btn icon-only" id="inspector-toggle" title="Toggle inspector"><svg class="icon"><use href="#i-panel"/></svg></button>
+          </div>
+        </div>
+
+        <div class="canvas" id="canvas" tabindex="0">
+          <div class="canvas-grid" id="canvas-grid"></div>
+          <div class="world" id="world">
+            <svg class="edges" id="edges" xmlns="http://www.w3.org/2000/svg"></svg>
+            <div class="nodes" id="nodes"></div>
+            <svg class="edges temp-edges" id="temp-edges" xmlns="http://www.w3.org/2000/svg"></svg>
+          </div>
+          <div class="canvas-empty" id="canvas-empty" hidden>
+            <div class="empty-mark"><svg class="icon"><use href="#i-command"/></svg></div>
+            <h2>Build a workflow machine</h2>
+            <p>Drag a node from the library, double-click the canvas to quick-add, or let the AI Architect draft a complete graph from a business objective.</p>
+            <button class="primary-btn" data-open="architect"><svg class="icon"><use href="#i-sparkles"/></svg>Open AI Architect</button>
+          </div>
+          <div class="canvas-status" id="canvas-status">
+            <span class="status-chip" id="canvas-mode"><span class="dot"></span>Design mode</span>
+            <span class="canvas-hint">Double-click to quick-add · Ctrl K for commands · drag ports to connect</span>
+          </div>
+          <div class="minimap" id="minimap" hidden aria-label="Workflow minimap">
+            <div class="minimap-head"><span>Minimap</span><span id="minimap-label">0 nodes</span></div>
+            <svg id="minimap-svg" viewBox="0 0 180 96" preserveAspectRatio="none"></svg>
+            <div class="minimap-view" id="minimap-view"></div>
+          </div>
+        </div>
+
+        <section class="console is-collapsed" id="console">
+          <header class="console-head">
+            <button class="console-toggle" id="console-toggle" aria-expanded="false">
+              <svg class="icon chevron"><use href="#i-chevron"/></svg>
+              <span class="console-title">Run console</span>
+              <span class="run-status idle" id="run-status"><span class="status-dot"></span><span id="run-status-text">Ready</span></span>
+            </button>
+            <div class="console-tabs" role="tablist">
+              <button class="console-tab active" data-console-tab="log">Execution log</button>
+              <button class="console-tab" data-console-tab="output">Output</button>
+            </div>
+            <div class="console-actions">
+              <span class="run-id" id="run-id"></span>
+              <button class="console-btn" id="cancel-run" hidden><svg class="icon"><use href="#i-close"/></svg>Cancel</button>
+              <button class="console-btn icon-only" id="clear-console" title="Clear console"><svg class="icon"><use href="#i-trash"/></svg></button>
+            </div>
+          </header>
+          <div class="console-body" id="console-body">
+            <div class="console-pane" id="console-log">
+              <div class="log-empty" id="log-empty">Run the workflow to see the execution trace. Every node event is persisted to SQLite.</div>
+              <div class="log-list" id="log-list"></div>
+            </div>
+            <div class="console-pane" id="console-output" hidden>
+              <div class="output-empty" id="output-empty">No output yet. The report and metrics appear here after a successful run.</div>
+              <div class="output-body" id="output-body"></div>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <aside class="inspector" id="inspector">
+        <div class="inspector-head">
+          <div><span class="eyebrow">Inspector</span><h2 id="inspector-title">Workflow overview</h2></div>
+          <button class="icon-btn" id="inspector-close" title="Clear selection"><svg class="icon"><use href="#i-close"/></svg></button>
+        </div>
+        <div class="inspector-scroll" id="inspector-body"></div>
+      </aside>
+    </main>
+  </div>
+
+  <div class="modal-layer" id="modal-layer" hidden>
+    <div class="modal-backdrop" data-close-modal></div>
+    <div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title"></div>
+  </div>
+
+  <div class="palette-layer" id="palette-layer" hidden>
+    <div class="palette-backdrop" data-close-palette></div>
+    <div class="palette" role="dialog" aria-modal="true" aria-label="Command palette">
+      <div class="palette-search">
+        <svg class="icon"><use href="#i-search"/></svg>
+        <input id="palette-input" type="text" placeholder="Search nodes, workflows and actions…" autocomplete="off" spellcheck="false">
+        <kbd>Esc</kbd>
+      </div>
+      <div class="palette-results" id="palette-results"></div>
+      <div class="palette-foot">
+        <span><kbd>↑↓</kbd> navigate</span>
+        <span><kbd>↵</kbd> run</span>
+        <span><kbd>Ctrl K</kbd> close</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="quick-add" id="quick-add" hidden>
+    <div class="quick-add-head"><span>Add a node</span><kbd>Esc</kbd></div>
+    <input id="quick-add-input" type="text" placeholder="Search nodes…" autocomplete="off" spellcheck="false">
+    <div class="quick-add-list" id="quick-add-list"></div>
+    <div class="quick-add-foot">Click to add at this point</div>
+  </div>
+
+  <input type="file" id="import-file" accept="application/json,.json" hidden>
+
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+  <div class="boot-screen" id="boot-screen"><div class="boot-mark"><svg viewBox="0 0 40 40"><path d="M20 2 36 11v18L20 38 4 29V11L20 2Z"/><path d="M13 27V13h8.2a4.6 4.6 0 0 1 0 9.2H16"/></svg></div><div class="boot-text">Waking the studio…</div></div>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
