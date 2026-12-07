@@ -7,6 +7,7 @@
   <meta name="theme-color" content="#0a0c10">
   <title>Perseverance — Autonomous Workflow Studio</title>
   <link rel="stylesheet" href="/styles.css">
+  <link rel="stylesheet" href="/expense.css">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -67,6 +68,7 @@
         <button class="tb-btn" id="workflow-menu-btn" title="Workflow actions"><svg class="icon"><use href="#i-more"/></svg><span>Workflow</span></button>
         <button class="tb-btn" data-open="templates"><svg class="icon"><use href="#i-layers"/></svg><span>Templates</span></button>
         <button class="tb-btn" data-open="memory"><svg class="icon"><use href="#i-memory"/></svg><span>Memory</span></button>
+        <button class="tb-btn" id="expense-open" type="button" title="Import Expenses" aria-label="Import Expenses"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Import Expenses</span></button>
         <button class="tb-btn" data-open="history"><svg class="icon"><use href="#i-clock"/></svg><span>Runs</span></button>
         <button class="tb-btn tb-ai" data-open="architect"><svg class="icon"><use href="#i-sparkles"/></svg><span>AI Architect</span></button>
         <button class="run-btn" id="run-button"><svg class="icon"><use href="#i-play"/></svg><span>Run workflow</span><kbd>⌘↵</kbd></button>
@@ -226,6 +228,38 @@
   <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
   <div class="boot-screen" id="boot-screen"><div class="boot-mark"><svg viewBox="0 0 40 40"><path d="M20 2 36 11v18L20 38 4 29V11L20 2Z"/><path d="M13 27V13h8.2a4.6 4.6 0 0 1 0 9.2H16"/></svg></div><div class="boot-text">Waking the studio…</div></div>
 
+  <dialog class="expense-dialog" id="expense-dialog" aria-labelledby="expense-heading">
+    <header class="expense-head">
+      <div>
+        <p class="expense-kicker">PERSEVERANCE / EXPENSES</p>
+        <h2 id="expense-heading">Import Expenses</h2>
+        <p>Calculate exact totals locally, review conflicts, and compare two months.</p>
+      </div>
+      <button class="expense-button" id="expense-close" type="button" autofocus>Close</button>
+    </header>
+    <div class="expense-body">
+      <form id="expense-form" aria-describedby="expense-help">
+        <p id="expense-help">Each CSV needs <code>id</code>, <code>category</code>, and <code>amount</code> columns. Use USD amounts, without a currency symbol. The import does not save your CSVs.</p>
+        <div class="expense-files">
+          <label for="expense-current">Current month
+            <input id="expense-current" type="file" accept=".csv,text/csv" required>
+          </label>
+          <label for="expense-previous">Previous month <small>(optional)</small>
+            <input id="expense-previous" type="file" accept=".csv,text/csv">
+          </label>
+        </div>
+        <div class="expense-actions">
+          <button class="expense-button expense-primary" id="expense-import" type="submit">Review import</button>
+          <button class="expense-button" id="expense-sample" type="button">Open Sample</button>
+        </div>
+      </form>
+      <p class="expense-status" id="expense-status" role="status"></p>
+      <p class="expense-error" id="expense-error" role="alert" hidden></p>
+      <div id="expense-results" aria-busy="false"></div>
+    </div>
+  </dialog>
+
   <script src="/app.js" defer></script>
+  <script src="/expense.js" defer></script>
 </body>
 </html>

@@ -31,6 +31,17 @@ Expected evidence from the seeded demo:
 
 ---
 
+## Import expenses in the studio
+
+1. Open the studio and select **Import Expenses**.
+2. Choose **Open Sample** to see both periods, or pick your current month's CSV and optionally a previous-month CSV. Each UTF-8 CSV needs `id,category,amount` columns and must be no larger than 256 KiB. Enter USD amounts without a currency symbol. Label the periods by selecting the right file for each; dates aren't inferred from the rows.
+3. If a transaction ID has differing amounts or categories within one file, choose the row to keep and apply the approvals. Identical duplicates are skipped automatically; totals stay hidden while any conflict is unresolved.
+4. Review exact totals and category changes. New or removed categories are treated as zero in the missing period. Percentages are omitted when the prior amount is zero or negative. Use **Copy OpenClaw prompt** if you'd like a narrative using the already-calculated totals. This copies aggregate values and category labels for your review; it does not send them automatically.
+
+The current sample contains **5 unique expenses**, **2 duplicate rows**, and **$90.75 in spending**, up **$1.75** from the previous sample. The import and approvals are scoped to the open dialog: neither the raw CSVs nor the choices are saved to the workflow history or sent to a model. The existing seeded Expense Intelligence workflow is separate and unchanged.
+
+---
+
 ## Local CSV expense report
 
 Run the practice report from the repository root with Python 3.11 or later:
@@ -221,6 +232,8 @@ Tests cover the CSV report, runtime, recovery, memory, sandbox, architect validi
 | `GET` | `/api/health` | Version, uptime, stats, Ollama status, active runs. |
 | `GET` | `/api/catalog` | Node type contracts and default configs. |
 | `GET` | `/api/templates` | Template gallery metadata. |
+| `GET` | `/api/expenses/sample` | Synthetic current and previous CSVs. |
+| `POST` | `/api/expenses/review` | Validate CSVs, review selected conflict rows, and compare the verified period totals. |
 | `GET` | `/api/workflows` | Workflow summaries. |
 | `GET` | `/api/workflows/{id}` | Full graph. |
 | `POST` | `/api/workflows` | Create from `{template_id, name?}`. |

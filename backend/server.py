@@ -13,9 +13,12 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from scripts.expense_csv import review_csv
+
 from . import __version__
 from .audit import audit_workflow
 from .engine import RunControl, WorkflowEngine
+from .expense_compare import compare_reports
 from .llm import OllamaClient
 from .store import Store
 from .templates import BUILDERS, TEMPLATE_META, architect_workflow, catalog, instantiate
@@ -25,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 FRONTEND_DIR = ROOT / "frontend"
 DATA_DIR = ROOT / "data"
 MAX_BODY = 4 * 1024 * 1024
+MAX_EXPENSE_CSV_BYTES = 256 * 1024
 
 
 class ApiError(Exception):
@@ -201,6 +205,13 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(405, "Method not allowed")
 
     def _api_get(self, resource: str, parts: list[str], query: dict[str, list[str]]) -> None:
+        if resource == "expenses" and parts[2:] == ["sample"]:
+            examples = self.app.root / "examples"
+            self._send_json({
+                "current_csv": (examples / "sample-expenses.csv").read_text(encoding="utf-8"),
+                "previous_csv": (examples / "sample-expenses-previous.csv").read_text(encoding="utf-8"),
+            })
+            return
         if resource == "health" and len(parts) == 2:
             self._send_json(self.app.health())
             return
@@ -288,6 +299,11 @@ class Handler(BaseHTTPRequestHandler):
             return default
 
     def _api_post(self, resource: str, parts: list[str], query: dict[str, list[str]]) -> None:
+        if resource == "expenses" and parts[2:] == ["review"]:
+            if self.headers.get_content_type() != "application/json":
+                raise ApiError(415, "Expense review requires application/json")
+            self._send_json(self._expense_review(self._body()))
+            return
         body = self._body()
         if resource == "workflows" and len(parts) == 3 and parts[2] == "import":
             candidate = body.get("workflow") if isinstance(body.get("workflow"), dict) else body
@@ -456,6 +472,51 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
         raise ApiError(404, "Unknown API route")
+
+    @staticmethod
+    def _expense_review(body: dict[str, Any]) -> dict[str, Any]:
+        def checked_csv(key: str, *, optional: bool = False) -> str | None:
+            value = body.get(key)
+            if value is None and optional:
+                return None
+            if not isinstance(value, str) or not value.strip():
+                raise ApiError(400, f"{key} must be a nonempty CSV string")
+            try:
+                length = len(value.encode("utf-8"))
+            except UnicodeEncodeError as exc:
+                raise ApiError(400, f"{key} must contain valid Unicode") from exc
+            if length > MAX_EXPENSE_CSV_BYTES:
+                raise ApiError(413, f"{key} cannot exceed 256 KiB")
+            return value
+
+        current_csv = checked_csv("current_csv")
+        previous_csv = checked_csv("previous_csv", optional=True)
+        choices = body.get("choices", {})
+        if not isinstance(choices, dict) or choices.keys() - {"current", "previous"}:
+            raise ApiError(400, "choices must specify current and/or previous review selections")
+        if any(not isinstance(value, dict) for value in choices.values()):
+            raise ApiError(400, "Review selections must map transaction IDs to CSV line numbers")
+        if previous_csv is None and choices.get("previous"):
+            raise ApiError(400, "Previous review selections require a previous CSV")
+        assert current_csv is not None
+
+        def review(csv_text: str, key: str) -> dict[str, Any]:
+            try:
+                return review_csv(csv_text, choices.get(key))
+            except ValueError as exc:
+                raise ApiError(400, f"{key.capitalize()} CSV: {exc}") from exc
+
+        current = review(current_csv, "current")
+        previous = review(previous_csv, "previous") if previous_csv is not None else None
+        if current["status"] != "ready" or (previous is not None and previous["status"] != "ready"):
+            # No period totals are published until all conflicting IDs are reviewed.
+            current["report"] = None
+            if previous is not None:
+                previous["report"] = None
+            return {"status": "needs_review", "current": current, "previous": previous, "comparison": None}
+
+        comparison = compare_reports(current["report"], previous["report"]) if previous is not None else None
+        return {"status": "ready", "current": current, "previous": previous, "comparison": comparison}
 
     def _apply_objective(self, workflow: dict[str, Any], objective: str) -> None:
         for node in workflow.get("nodes", []):

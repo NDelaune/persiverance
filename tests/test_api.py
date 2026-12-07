@@ -224,3 +224,65 @@ def test_architect_builds_valid_graph(studio):
     types = {node["type"] for node in normalized["nodes"]}
     assert {"trigger", "ai_agent", "research", "analytics", "decision", "memory", "output"} <= types
     assert payload["explanation"]
+
+
+def test_expense_import_sample_and_comparison(studio):
+    status, sample = _call(studio, "/api/expenses/sample")
+    assert status == 200
+    status, response = _call(studio, "/api/expenses/review", "POST", sample)
+    assert status == 200 and response["status"] == "ready"
+    assert response["current"]["report"]["unique_records"] == 5
+    assert response["current"]["report"]["duplicate_rows"] == 2
+    assert response["current"]["report"]["grand_total"] == "90.75"
+    comparison = response["comparison"]
+    assert (comparison["previous_total"], comparison["delta"]) == ("89.00", "1.75")
+    assert comparison["categories"][0]["category"] == "Software"
+    assert "90.75" in comparison["openclaw_prompt"]
+
+
+def test_expense_import_requires_all_period_conflicts_to_be_reviewed(studio):
+    payload = {
+        "current_csv": "id,category,amount\nE01,Travel,3.25\nE01,Travel,8.00\nE02,Office,1.50\n",
+        "previous_csv": "id,category,amount\nP1,Travel,2.00\nP1,Office,2.00\n",
+    }
+    status, result = _call(studio, "/api/expenses/review", "POST", payload)
+    assert status == 200 and result["status"] == "needs_review"
+    assert result["current"]["report"] is None
+    assert result["previous"]["report"] is None
+    assert result["comparison"] is None
+    assert result["current"]["conflicts"] == [{
+        "id": "E01",
+        "options": [
+            {"line": 2, "category": "Travel", "amount": "3.25"},
+            {"line": 3, "category": "Travel", "amount": "8.00"},
+        ],
+    }]
+    payload["choices"] = {"current": {"E01": 3}}
+    status, result = _call(studio, "/api/expenses/review", "POST", payload)
+    assert status == 200 and result["status"] == "needs_review"
+    assert result["current"]["report"] is None and result["comparison"] is None
+    payload["choices"]["previous"] = {"P1": 3}
+    status, result = _call(studio, "/api/expenses/review", "POST", payload)
+    assert status == 200 and result["status"] == "ready"
+    assert result["current"]["report"]["grand_total"] == "9.50"
+    assert result["previous"]["report"]["category_totals"] == {"Office": "2.00"}
+    assert result["comparison"]["delta"] == "7.50"
+    payload["choices"]["current"]["E01"] = 4
+    assert _call(studio, "/api/expenses/review", "POST", payload)[0] == 400
+
+
+def test_expense_import_checks_types_and_size_without_requiring_previous(studio):
+    valid = "id,category,amount\nA,Office,2.50\n"
+    status, one_period = _call(studio, "/api/expenses/review", "POST", {"current_csv": valid})
+    assert status == 200
+    assert one_period["previous"] is None and one_period["comparison"] is None
+    assert one_period["current"]["report"]["grand_total"] == "2.50"
+    for body in (
+        {"current_csv": 123},
+        {"current_csv": valid, "previous_csv": ""},
+        {"current_csv": valid, "choices": {"current": []}},
+        {"current_csv": valid, "choices": {"unexpected": {}}},
+        {"current_csv": valid, "choices": {"previous": {"A": 2}}},
+    ):
+        assert _call(studio, "/api/expenses/review", "POST", body)[0] == 400
+    assert _call(studio, "/api/expenses/review", "POST", {"current_csv": "x" * (256 * 1024 + 1)})[0] == 413
