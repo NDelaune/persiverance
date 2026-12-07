@@ -31,6 +31,22 @@ Expected evidence from the seeded demo:
 
 ---
 
+## Local CSV expense report
+
+Run the practice report from the repository root with Python 3.11 or later:
+
+```powershell
+python scripts/expense_csv.py examples/sample-expenses.csv
+```
+
+On Windows, use `py -3` in place of `python` if that's how you launch Python. To save the Markdown report, add `--output expense-report.md`. The script refuses to overwrite an existing file. Use `--format json` to get totals suitable for passing to a local reporting agent.
+
+The CSV needs `id`, `category`, and `amount` columns. The sample has **7 rows, 5 unique expenses, and $90.75 in total spending**. IDs `E01` and `E04` are duplicates. The script keeps the first occurrence of each ID and does the arithmetic with exact decimals. Use OpenClaw to summarize the verified numbers, not to recalculate them.
+
+This is a separate command-line workflow; it doesn't change the studio's seeded Expense Intelligence demo. For spreadsheet work, see the [Windows LibreOffice connector guide](docs/libreoffice.md).
+
+---
+
 ## The problem this explores
 
 Most business automation still requires someone to translate a process into code, wire brittle integrations, and discover failure modes in production. The result is automation that only works on the happy path, forgets context between runs, and gives operators no meaningful place to intervene.
@@ -194,7 +210,7 @@ Perseverance never silently substitutes a huge installed model. If no small conf
 python -m pytest tests -q -p no:cacheprovider
 ```
 
-16 tests cover the runtime, recovery, memory, sandbox, architect validity, cycle rejection, legacy model migration, the HTTP contract, template CRUD, version capture/restore, audit scoring, import/checkpoint/restore APIs, an end-to-end expense run, a human approval pause/resume cycle and a local Qwen planning/report integration test. The model test skips cleanly when Ollama or `qwen2.5:7b` is unavailable.
+Tests cover the CSV report, runtime, recovery, memory, sandbox, architect validity, cycle rejection, legacy model migration, the HTTP contract, template CRUD, version capture/restore, audit scoring, import/checkpoint/restore APIs, an end-to-end expense run, a human approval pause/resume cycle and a local Qwen planning/report integration test. The model test skips cleanly when Ollama or `qwen2.5:7b` is unavailable.
 
 ---
 
