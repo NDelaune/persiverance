@@ -207,7 +207,8 @@ class WorkflowEngine:
                 self.node_states[node_id].pop('_started_ts', None)
 
             for edge in outgoing[node_id]:
-                if edge['sourceHandle'] in handles or (not handles and edge['sourceHandle'] == 'out'):
+                # Nodes that are skipped or return no handles emit no active edges.
+                if edge['sourceHandle'] in handles:
                     self.active_edges.add(edge['id'])
                 if edge['target'] in remaining:
                     remaining[edge['target']] -= 1

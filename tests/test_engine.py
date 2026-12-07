@@ -155,3 +155,42 @@ def test_audit_scores_healthy_workflow_and_flags_missing_output():
     review = audit_workflow(broken)
     assert review["score"] < healthy["score"]
     assert any(check["id"] == "output" and check["status"] == "fail" for check in review["checks"])
+
+
+@pytest.mark.parametrize(("expression", "chosen", "inactive"), [("True", "yes", "no"), ("False", "no", "yes")])
+def test_inactive_decision_branch_never_writes_a_report(project, expression, chosen, inactive):
+    store, directory = project
+    def node(id, kind, config):
+        return {"id": id, "type": kind, "title": id, "x": 0, "y": 0, "config": config}
+    def edge(id, source, target, handle="out"):
+        return {"id": id, "source": source, "target": target, "sourceHandle": handle, "targetHandle": "in"}
+    graph = {
+        "id": "wf-branch-isolation",
+        "name": "Branch isolation",
+        "nodes": [
+            node("trigger", "trigger", {}),
+            node("decide", "decision", {"expression": expression}),
+            node("yes", "code", {"expression": "1"}),
+            node("no", "code", {"expression": "2"}),
+            node("yes-report", "output", {"title": "Yes", "format": "markdown", "filename": "reports/yes.md"}),
+            node("no-report", "output", {"title": "No", "format": "markdown", "filename": "reports/no.md"}),
+        ],
+        "edges": [
+            edge("start", "trigger", "decide"),
+            edge("true", "decide", "yes", "true"),
+            edge("false", "decide", "no", "false"),
+            edge("yes-next", "yes", "yes-report"),
+            edge("no-next", "no", "no-report"),
+        ],
+    }
+    result = run_workflow(store, directory, graph)
+    assert result["status"] == "completed"
+    assert result["node_states"][inactive]["status"] == "skipped"
+    assert result["node_states"][f"{inactive}-report"]["status"] == "skipped"
+    assert (directory / "files" / "reports" / f"{chosen}.md").is_file()
+    assert not (directory / "files" / "reports" / f"{inactive}.md").exists()
+    run_id = store.list_runs(graph["id"], limit=1)[0]["id"]
+    events = store.get_run(run_id)["events"]
+    assert [e["node_id"] for e in events if e["kind"] == "node_completed"] == [
+        "trigger", "decide", chosen, f"{chosen}-report"
+    ]
