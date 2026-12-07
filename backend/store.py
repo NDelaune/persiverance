@@ -74,6 +74,18 @@ class Store:
                     error TEXT,
                     trigger TEXT NOT NULL DEFAULT 'manual'
                 );
+                CREATE TABLE IF NOT EXISTS run_snapshots (
+                    run_id TEXT PRIMARY KEY REFERENCES runs(id),
+                    workflow TEXT NOT NULL,
+                    objective TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS approval_checkpoints (
+                    run_id TEXT PRIMARY KEY REFERENCES runs(id),
+                    approval_id TEXT NOT NULL UNIQUE REFERENCES approvals(id),
+                    deadline REAL NOT NULL,
+                    state TEXT NOT NULL,
+                    data TEXT NOT NULL
+                );
                 CREATE TABLE IF NOT EXISTS events (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     run_id TEXT NOT NULL,
@@ -321,7 +333,7 @@ class Store:
             connection.commit()
         return cursor.rowcount > 0
 
-    def create_run(self, workflow_id: str, workflow_name: str, objective: str, trigger: str = 'manual') -> dict[str, Any]:
+    def create_run(self, workflow_id: str, workflow_name: str, objective: str, trigger: str = 'manual', *, workflow: dict[str, Any] | None = None) -> dict[str, Any]:
         run_id = f'run-{uuid.uuid4().hex[:12]}'
         now = utc_now()
         with self.connect() as connection:
@@ -329,8 +341,15 @@ class Store:
                 INSERT INTO runs (id, workflow_id, workflow_name, status, objective, started_at, node_states, trigger)
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)
             """, (run_id, workflow_id, workflow_name, 'queued', objective, now, '{}', trigger))
+            if workflow is not None:
+                connection.execute('INSERT INTO run_snapshots VALUES (?, ?, ?)', (run_id, _json(workflow), objective))
             connection.commit()
         return {'id': run_id, 'status': 'queued', 'started_at': now}
+
+    def get_run_snapshot(self, run_id: str) -> dict[str, Any] | None:
+        with self.connect() as connection:
+            row = connection.execute('SELECT workflow, objective FROM run_snapshots WHERE run_id = ?', (run_id,)).fetchone()
+        return {'workflow': json.loads(row['workflow']), 'objective': row['objective']} if row else None
 
     def update_run(self, run_id: str, **fields: Any) -> None:
         allowed = {'status', 'finished_at', 'result', 'node_states', 'error', 'objective'}
@@ -489,6 +508,126 @@ class Store:
             cursor = connection.execute('DELETE FROM memories WHERE id = ?', (memory_id,))
             connection.commit()
         return cursor.rowcount > 0
+
+    def park_approval(self, run_id: str, node_id: str, prompt: str, deadline: float,
+                      checkpoint: dict[str, Any], node_states: dict[str, Any]) -> None:
+        approval_id = f'ap-{uuid.uuid4().hex[:10]}'
+        now = utc_now()
+        data = _json(checkpoint)
+        with self.connect() as connection, connection:
+            connection.execute('BEGIN IMMEDIATE')
+            connection.execute(
+                'INSERT INTO approvals (id, run_id, node_id, prompt, status, created_at) VALUES (?, ?, ?, ?, ?, ?)',
+                (approval_id, run_id, node_id, prompt, 'pending', now),
+            )
+            connection.execute(
+                'INSERT OR REPLACE INTO approval_checkpoints VALUES (?, ?, ?, ?, ?)',
+                (run_id, approval_id, deadline, 'waiting', data),
+            )
+            connection.execute("UPDATE runs SET status = 'waiting_approval', node_states = ? WHERE id = ?",
+                               (_json(node_states), run_id))
+            connection.execute("""
+                INSERT INTO events (run_id, seq, ts, kind, node_id, message, data)
+                SELECT ?, COALESCE(MAX(seq), 0) + 1, ?, 'approval_required', ?, ?, ?
+                FROM events WHERE run_id = ?
+            """, (run_id, now, node_id, prompt[:4000], _json({'approval_id': approval_id}), run_id))
+
+    def waiting_approval_runs(self) -> list[str]:
+        with self.connect() as connection:
+            rows = connection.execute("SELECT run_id FROM approval_checkpoints WHERE state = 'waiting'").fetchall()
+        return [row['run_id'] for row in rows]
+
+    def approval_deadline(self, run_id: str) -> float | None:
+        with self.connect() as connection:
+            row = connection.execute(
+                "SELECT deadline FROM approval_checkpoints WHERE run_id = ? AND state = 'waiting'", (run_id,),
+            ).fetchone()
+        return row['deadline'] if row else None
+
+    def record_approval_decision(self, approval_id: str, decision: str, note: str, now: float) -> dict[str, Any] | None:
+        with self.connect() as connection, connection:
+            changed = connection.execute("""
+                UPDATE approvals SET status = ?, decision = ?, note = ?, decided_at = ?
+                WHERE id = ? AND status = 'pending' AND EXISTS (
+                    SELECT 1 FROM approval_checkpoints
+                    WHERE approval_id = ? AND state = 'waiting' AND deadline > ?
+                )
+            """, (decision, decision, note[:1000], utc_now(), approval_id, approval_id, now)).rowcount
+            if not changed:
+                return None
+            return dict(connection.execute('SELECT * FROM approvals WHERE id = ?', (approval_id,)).fetchone())
+
+    def claim_approval(self, run_id: str, now: float) -> tuple[dict[str, Any], dict[str, Any]] | None:
+        with self.connect() as connection, connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = connection.execute("""
+                SELECT c.data, c.deadline, a.* FROM approval_checkpoints c JOIN approvals a ON a.id = c.approval_id
+                WHERE c.run_id = ? AND c.state = 'waiting'
+            """, (run_id,)).fetchone()
+            if not row or (row['status'] == 'pending' and row['deadline'] > now):
+                return None
+            approval = dict(row)
+            data = json.loads(approval.pop('data'))
+            approval.pop('deadline')
+            if row['status'] == 'pending':
+                note = 'Approval timed out'
+                connection.execute("""
+                    UPDATE approvals SET status = 'rejected', decision = 'rejected', note = ?, decided_at = ? WHERE id = ?
+                """, (note, utc_now(), row['id']))
+                approval.update(status='rejected', decision='rejected', note=note, timed_out=True)
+            connection.execute("UPDATE approval_checkpoints SET state = 'claimed' WHERE run_id = ?", (run_id,))
+            connection.execute("UPDATE runs SET status = 'running' WHERE id = ?", (run_id,))
+            return data, approval
+
+    def cancel_waiting_approval(self, run_id: str, message: str = 'Run cancelled by user') -> bool:
+        with self.connect() as connection, connection:
+            connection.execute('BEGIN IMMEDIATE')
+            row = connection.execute(
+                "SELECT approval_id FROM approval_checkpoints WHERE run_id = ? AND state = 'waiting'", (run_id,),
+            ).fetchone()
+            if not row:
+                return False
+            connection.execute("""
+                UPDATE approvals SET status = 'cancelled', note = ?, decided_at = ? WHERE id = ? AND status = 'pending'
+            """, (message, utc_now(), row['approval_id']))
+            connection.execute('DELETE FROM approval_checkpoints WHERE run_id = ?', (run_id,))
+            connection.execute("UPDATE runs SET status = 'cancelled', finished_at = ?, error = ? WHERE id = ?",
+                               (utc_now(), message, run_id))
+            return True
+
+    def recover_approval_checkpoints(self) -> None:
+        # A claimed worker may have performed side effects. Never auto-replay it.
+        with self.connect() as connection, connection:
+            connection.execute('BEGIN IMMEDIATE')
+            now = utc_now()
+            connection.execute("""
+                UPDATE runs SET status = 'failed', finished_at = ?, error = ?
+                WHERE status = 'running' AND id IN (SELECT run_id FROM approval_checkpoints WHERE state = 'claimed')
+            """, (now, 'Execution interrupted after an approval was claimed; inspect outputs before retrying.',))
+            connection.execute("""
+                INSERT INTO events (run_id, seq, ts, kind, message)
+                SELECT c.run_id, COALESCE((SELECT MAX(e.seq) FROM events e WHERE e.run_id = c.run_id), 0) + 1,
+                       ?, 'run_failed', r.error
+                FROM approval_checkpoints c JOIN runs r ON r.id = c.run_id
+                WHERE c.state = 'claimed' AND r.finished_at = ? AND r.status = 'failed'
+            """, (now, now))
+            connection.execute("DELETE FROM approval_checkpoints WHERE state = 'claimed'")
+            # Old versions persisted approvals but had no execution cursor to resume them.
+            connection.execute("""
+                UPDATE approvals SET status = 'cancelled', decided_at = ?, note = 'Interrupted before durable approval support'
+                WHERE status = 'pending' AND id NOT IN (SELECT approval_id FROM approval_checkpoints)
+            """, (now,))
+            connection.execute("""
+                UPDATE runs SET status = 'failed', finished_at = ?, error = 'Approval has no recoverable checkpoint'
+                WHERE status = 'waiting_approval' AND id NOT IN (SELECT run_id FROM approval_checkpoints)
+            """, (now,))
+
+    def clear_claimed_approval(self, run_id: str) -> None:
+        with self.connect() as connection, connection:
+            connection.execute("""
+                DELETE FROM approval_checkpoints WHERE run_id = ? AND state = 'claimed'
+                AND EXISTS (SELECT 1 FROM runs WHERE id = ? AND finished_at IS NOT NULL)
+            """, (run_id, run_id))
 
     def create_approval(self, run_id: str, node_id: str, prompt: str) -> dict[str, Any]:
         approval_id = f'ap-{uuid.uuid4().hex[:10]}'

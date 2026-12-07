@@ -79,6 +79,51 @@ def expense_workflow() -> dict[str, Any]:
     }
 
 
+
+def parallel_expense_workflow() -> dict[str, Any]:
+    """Demonstrate opt-in independent checks with a deterministic join."""
+    nodes = [
+        _node("parallel-start", "trigger", "Monthly expense intake", 60, 235),
+        _node("parallel-data", "data", "Load synthetic expenses", 332, 235, {
+            "dataset": "sample_expenses", "currency": "USD",
+        }),
+        _node("parallel-trend", "testing", "Spending baseline", 604, 100, {
+            "parallel": True,
+            "expression": 'input.get("total", 0) > 0 and len(input.get("by_category", [])) >= 3',
+            "checks": [],
+        }),
+        _node("parallel-policy", "testing", "Ledger quality", 604, 370, {
+            "parallel": True,
+            "expression": 'len(input.get("rows", [])) >= 5 and input.get("potential_savings", -1) >= 0',
+            "checks": [],
+        }),
+        _node("parallel-verify", "testing", "Verify both check results", 876, 235, {
+            "expression": 'input.get("parallel_checks", {}).get("parallel-trend", {}).get("passed", False) and input.get("parallel_checks", {}).get("parallel-policy", {}).get("passed", False)',
+            "checks": [],
+        }),
+        _node("parallel-report", "output", "Verified expense summary", 1148, 235, {
+            "title": "Parallel expense checks",
+            "format": "markdown",
+            "filename": "",
+        }),
+    ]
+    return {
+        "id": "wf-parallel-expense-demo",
+        "name": "Parallel Expense Checks",
+        "description": "Run two read-only checks on the synthetic ledger and verify both results before reporting.",
+        "template": "parallel-expense",
+        "nodes": nodes,
+        "edges": [
+            _edge("parallel-start", "parallel-data"),
+            _edge("parallel-data", "parallel-trend"),
+            _edge("parallel-data", "parallel-policy"),
+            _edge("parallel-trend", "parallel-verify", "pass"),
+            _edge("parallel-policy", "parallel-verify", "pass"),
+            _edge("parallel-verify", "parallel-report", "pass"),
+        ],
+    }
+
+
 def invoice_workflow() -> dict[str, Any]:
     nodes = [
         _node("trigger-invoice", "trigger", "Overdue invoice trigger", 60, 300, {
@@ -211,6 +256,7 @@ def blank_workflow() -> dict[str, Any]:
 
 BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
     "expense": expense_workflow,
+    "parallel-expense": parallel_expense_workflow,
     "invoice": invoice_workflow,
     "customer": customer_workflow,
     "blank": blank_workflow,
@@ -218,6 +264,7 @@ BUILDERS: dict[str, Callable[[], dict[str, Any]]] = {
 
 TEMPLATE_META = [
     {"id": "expense", "name": "Expense Intelligence", "description": "Plan, analyze, verify and write a monthly cost-saving report.", "tag": "Finance", "accent": "#5eead4", "nodes": 8},
+    {"id": "parallel-expense", "name": "Parallel Expense Checks", "description": "Run two independent read-only check nodes and verify both before reporting.", "tag": "Reliability", "accent": "#34d399", "nodes": 6},
     {"id": "invoice", "name": "Invoice Recovery", "description": "Risk-score overdue invoices and route high-value accounts to approval.", "tag": "Operations", "accent": "#f5c451", "nodes": 7},
     {"id": "customer", "name": "Customer Retention Triage", "description": "Blend account research, analytics and memory into a save plan.", "tag": "Revenue", "accent": "#c4b5fd", "nodes": 8},
     {"id": "blank", "name": "Blank canvas", "description": "Start from a single trigger and build your own system.", "tag": "Custom", "accent": "#94a3b8", "nodes": 1},

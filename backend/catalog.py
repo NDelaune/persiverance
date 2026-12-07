@@ -202,8 +202,9 @@ NODE_TYPES: list[dict[str, Any]] = [
             _field("expression", "Pass condition", "code", help="The node routes PASS when this is truthy."),
             _field("min_confidence", "Minimum confidence", "number", min=0, max=1, step=0.05),
             _field("checks", "Named checks", "json", help="Optional JSON array of label/expression checks."),
+            _field("parallel", "Allow parallel checks", "toggle", help="Run alongside another ready Testing node. Checks using outputs still run in order."),
         ],
-        "defaultConfig": {"expression": "input.get(\"total\", 0) > 0", "min_confidence": 0.8, "checks": [{"label": "Total is present", "expression": "input.get(\"total\", 0) > 0"}, {"label": "Data rows exist", "expression": "len(input.get(\"rows\", [])) > 0"}]},
+        "defaultConfig": {"expression": "input.get(\"total\", 0) > 0", "min_confidence": 0.8, "parallel": False, "checks": [{"label": "Total is present", "expression": "input.get(\"total\", 0) > 0"}, {"label": "Data rows exist", "expression": "len(input.get(\"rows\", [])) > 0"}]},
         "ports": {"in": True, "out": [{"id": "pass", "label": "PASS"}, {"id": "fail", "label": "FAIL"}]},
     },
     {

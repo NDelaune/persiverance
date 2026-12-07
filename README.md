@@ -128,7 +128,7 @@ Runtime guarantees:
 - A run only visits branches activated by upstream handles; unreachable nodes are marked `skipped`.
 - Nodes retry according to their `max_retries`, and failures produce human-readable events.
 - A failed verification can route to recovery instead of aborting the graph.
-- Human approval pauses the background worker without blocking the HTTP server.
+- Human approval parks the run without holding a worker thread and resumes from a saved checkpoint.
 - Every run, event, approval and memory is persisted in SQLite.
 - Node state is sanitized before persistence — internal timing keys never leak into the API.
 
@@ -215,6 +215,14 @@ Perseverance never silently substitutes a huge installed model. If no small conf
 
 ---
 
+## Reliable runs: approvals, Test & Replay, and parallel checks
+
+- **Restart-safe approvals.** Try **Invoice Recovery**. When the run pauses for approval, stop and restart the studio using the same data folder. In **Run History**, open the waiting run and choose Approve or Reject before the original deadline. The same run resumes its saved workflow and inputs without rerunning earlier nodes. Only one studio server can open a data folder at a time. If a process is interrupted *after* it claims an approval, the run is marked interrupted rather than automatically repeating possible side effects. Do not delete the data folder or its SQLite database if you want to keep pending runs.
+- **Test & Replay.** Open the desired workflow, save any edits, and select **Test & Replay**. Enter a sample objective and optional assertions, such as `{"status":"completed","metrics":{"transactions":25}}` for the Expense Intelligence template. A fixture pins the saved graph when created. A replay pins the graph, objective, and approval decisions of the original run, even if the workflow was edited later. Replays compare offline results with the original. Both use temporary files and memory, make no model calls, and cannot alter the original run or its files. Missing file inputs or live model outputs may differ; inspect the result rather than treating a dry replay as a retry. Runs recorded before snapshot support cannot be replayed.
+- **Bounded parallel checks.** Try **Templates → Parallel Expense Checks** for two independent, read-only Testing nodes followed by one verification node. Opt in on each Testing node with **Allow parallel checks** and connect both directly to the same upstream stage. Use `input` for the checks; expressions that reference `outputs` stay serial. No more than two eligible ready checks run at once per workflow, and results commit in queue order. A join can read both verification results by incoming node ID in `input.get("parallel_checks", {})`. The execution log includes batch timing; lightweight checks may not speed up, and model calls aren't parallelized by this feature.
+
+---
+
 ## Tests
 
 ```bash
@@ -241,6 +249,10 @@ Tests cover the CSV report, runtime, recovery, memory, sandbox, architect validi
 | `POST` | `/api/workflows/import` | Import `{workflow, name?}` after validation. |
 | `POST` | `/api/workflows/{id}/checkpoint` | Create an explicit version. |
 | `GET` | `/api/workflows/{id}/versions` | Latest checkpoints. |
+| `GET`/`POST` | `/api/workflows/{id}/fixtures` | List or save immutable offline evaluation fixtures. |
+| `POST` | `/api/fixtures/{id}/run` | Evaluate a saved fixture in isolation. |
+| `GET` | `/api/workflows/{id}/evaluations` | Recent evaluation and replay results. |
+| `POST` | `/api/runs/{id}/replay` | Compare an offline replay with a terminal run and its pinned snapshot. |
 | `POST` | `/api/workflows/{id}/versions/{version}/restore` | Restore a checkpoint. |
 | `GET` | `/api/workflows/{id}/audit` | Structural review and readiness score. |
 | `POST` | `/api/workflows/{id}/duplicate` | Clone a workflow. |

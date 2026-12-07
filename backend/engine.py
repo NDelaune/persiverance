@@ -19,6 +19,7 @@ from typing import Any, Callable
 
 from .catalog import SAMPLE_EXPENSES
 from .llm import OllamaClient
+from .parallel_checks import CheckOutcome, ready_parallel_prefix, run_parallel_checks
 from .reporting import analysis_for, deterministic_model_summary, expense_report, generic_report_bundle, money, period_label, plan_for, report_to_markdown
 from .security import UnsafeExpression, deep_get, render_template, safe_eval, safe_join, validate_workflow
 from .store import Store
@@ -35,18 +36,9 @@ class ApprovalRejected(Exception):
 @dataclass
 class RunControl:
     cancel_event: Any = field(default_factory=lambda: __import__('threading').Event())
-    approval_event: Any = field(default_factory=lambda: __import__('threading').Event())
-    approval_decision: str | None = None
-    approval_id: str | None = None
 
     def cancel(self) -> None:
         self.cancel_event.set()
-
-    def resolve_approval(self, decision: str, approval_id: str | None = None) -> None:
-        self.approval_decision = decision
-        self.approval_id = approval_id
-        self.approval_event.set()
-
 
 class WorkflowEngine:
     def __init__(self, store: Store, llm: OllamaClient, data_dir: str | Path, control: RunControl | None = None) -> None:
@@ -66,6 +58,7 @@ class WorkflowEngine:
         self.recovery_events: list[dict[str, Any]] = []
         self.node_attempts: dict[str, int] = {}
         self.started = time.time()
+        self._resumed_approval: dict[str, Any] | None = None
 
     # ------------------------------------------------------------------ events
     def _event(self, kind: str, message: str, node_id: str | None = None, data: Any = None) -> None:
@@ -94,7 +87,15 @@ class WorkflowEngine:
             raise ExecutionCancelled('Run cancelled by user')
 
     # --------------------------------------------------------------- lifecycle
-    def execute(self, run_id: str, workflow: dict[str, Any], objective: str = '') -> dict[str, Any]:
+    @staticmethod
+    def run_objective(workflow: dict[str, Any], objective: str = '') -> str:
+        trigger = next((node for node in workflow['nodes'] if node['type'] == 'trigger'), {})
+        trigger_objective = str(trigger.get('config', {}).get('objective') or '')
+        return (objective or trigger_objective or workflow.get('description') or workflow['name']).strip()[:1000]
+
+    def execute(self, run_id: str, workflow: dict[str, Any], objective: str = '', *,
+                checkpoint: dict[str, Any] | None = None,
+                approval: dict[str, Any] | None = None) -> dict[str, Any]:
         self.run_id = run_id
         self.started = time.time()
         try:
@@ -104,17 +105,25 @@ class WorkflowEngine:
             self._event('run_failed', f'Workflow validation failed: {exc}')
             return {'status': 'failed', 'error': str(exc)}
         self.nodes_by_id = {node['id']: node for node in self.workflow['nodes']}
-        self.node_states = {node['id']: {'status': 'pending', 'title': node['title'], 'type': node['type']} for node in self.workflow['nodes']}
         triggers = [node for node in self.workflow['nodes'] if node['type'] == 'trigger']
-        trigger_objective = ''
-        if triggers:
-            trigger_objective = str(triggers[0].get('config', {}).get('objective') or '')
-        self.objective = (objective or trigger_objective or self.workflow.get('description') or self.workflow['name']).strip()[:1000]
-        self.store.update_run(run_id, status='running', objective=self.objective, node_states=self.node_states)
-        self._event('run_started', f'Run started: {self.workflow["name"]}', data={'objective': self.objective, 'nodes': len(self.workflow['nodes']), 'edges': len(self.workflow['edges'])})
+        self.objective = self.run_objective(self.workflow, objective)
+        if checkpoint is None:
+            self.node_states = {node['id']: {'status': 'pending', 'title': node['title'], 'type': node['type']} for node in self.workflow['nodes']}
+            self.store.update_run(run_id, status='running', objective=self.objective, node_states=self.node_states)
+            self._event('run_started', f'Run started: {self.workflow["name"]}', data={'objective': self.objective, 'nodes': len(self.workflow['nodes']), 'edges': len(self.workflow['edges'])})
+        else:
+            self.objective = checkpoint['objective']
+            self.started = checkpoint['started']
+            self.node_states = checkpoint['node_states']
+            self.outputs = checkpoint['outputs']
+            self.active_edges = set(checkpoint['active_edges'])
+            self.recovery_events = checkpoint['recovery_events']
+            self.node_attempts = checkpoint['node_attempts']
 
         try:
-            status = self._run_graph(triggers)
+            status = self._run_graph(triggers, checkpoint, approval)
+            if status == 'waiting_approval':
+                return {'status': status}
             self._check_cancel()
             result = self._build_run_result(status)
             final_status = result.get('status', status)
@@ -140,33 +149,69 @@ class WorkflowEngine:
             self.store.update_run(run_id, status='failed', finished_at=datetime.now(timezone.utc).isoformat(), result=result, node_states=self._public_states(), error=str(exc))
             return result
 
-    def _run_graph(self, triggers: list[dict[str, Any]]) -> str:
+    def _run_graph(self, triggers: list[dict[str, Any]], checkpoint: dict[str, Any] | None = None,
+                   approval: dict[str, Any] | None = None) -> str:
         outgoing: dict[str, list[dict[str, Any]]] = {node_id: [] for node_id in self.nodes_by_id}
         incoming: dict[str, list[dict[str, Any]]] = {node_id: [] for node_id in self.nodes_by_id}
         for edge in self.workflow['edges']:
             outgoing[edge['source']].append(edge)
             incoming[edge['target']].append(edge)
 
-        reachable: set[str] = set()
-        queue = deque(node['id'] for node in triggers)
-        while queue:
-            node_id = queue.popleft()
-            if node_id in reachable:
-                continue
-            reachable.add(node_id)
-            for edge in outgoing[node_id]:
-                queue.append(edge['target'])
+        if checkpoint is not None:
+            remaining = checkpoint['remaining']
+            ready = deque(checkpoint['ready'])
+            processed = set(checkpoint['processed'])
+            failures = checkpoint['failures']
+        else:
+            reachable: set[str] = set()
+            queue = deque(node['id'] for node in triggers)
+            while queue:
+                node_id = queue.popleft()
+                if node_id in reachable:
+                    continue
+                reachable.add(node_id)
+                for edge in outgoing[node_id]:
+                    queue.append(edge['target'])
 
-        for node_id in self.nodes_by_id:
-            if node_id not in reachable:
-                self._set_state(node_id, 'skipped', reason='Not reachable from a trigger')
+            for node_id in self.nodes_by_id:
+                if node_id not in reachable:
+                    self._set_state(node_id, 'skipped', reason='Not reachable from a trigger')
 
-        remaining = {node_id: len([edge for edge in incoming[node_id] if edge['source'] in reachable]) for node_id in reachable}
-        ready = deque(node['id'] for node in triggers)
-        processed: set[str] = set()
-        failures = 0
+            remaining = {node_id: len([edge for edge in incoming[node_id] if edge['source'] in reachable]) for node_id in reachable}
+            ready = deque(node['id'] for node in triggers)
+            processed: set[str] = set()
+            failures = 0
+        prefetched: dict[str, CheckOutcome] = {}
         while ready:
             self._check_cancel()
+            if not prefetched and approval is None and len(ready) >= 2:
+                candidates = []
+                for ready_id in ready:
+                    if ready_id in processed or not any(
+                        edge['id'] in self.active_edges for edge in incoming[ready_id]
+                    ):
+                        break
+                    candidates.append(self.nodes_by_id[ready_id])
+                    if len(candidates) == 2:
+                        break
+                batch = ready_parallel_prefix(candidates)
+                if len(batch) == 2:
+                    inputs = {
+                        node['id']: self._gather_input(node['id'], incoming[node['id']])
+                        for node in batch
+                    }
+                    for node in batch:
+                        self._mark_node_started(node)
+                    outcomes = run_parallel_checks(batch, lambda node: self._node_testing(node, inputs[node['id']]))
+                    self._check_cancel()
+                    prefetched = {outcome.node['id']: outcome for outcome in outcomes}
+                    self._event('parallel_checks', 'Two independent checks finished; committing in workflow order.', data={
+                        'nodes': [outcome.node['id'] for outcome in outcomes],
+                        'overlapped': max(outcome.started_ns for outcome in outcomes) <
+                                      min(outcome.finished_ns for outcome in outcomes),
+                        'batch_ms': round((max(outcome.finished_ns for outcome in outcomes) -
+                                           min(outcome.started_ns for outcome in outcomes)) / 1_000_000, 2),
+                    })
             node_id = ready.popleft()
             if node_id in processed:
                 continue
@@ -178,8 +223,25 @@ class WorkflowEngine:
                 handles = []
             else:
                 payload = self._gather_input(node_id, incoming[node_id])
+                resuming_node = approval is not None and approval['node_id'] == node_id
+                if node['type'] == 'human_approval' and not node.get('config', {}).get('auto_approve', False) and not resuming_node:
+                    self._mark_node_started(node)
+                    config = node.get('config', {})
+                    prompt = str(config.get('prompt') or 'Approve this workflow action?')
+                    timeout = max(10, min(3600, int(config.get('timeout_seconds', 300) or 300)))
+                    self.store.park_approval(self.run_id, node_id, prompt, time.time() + timeout, {
+                        'workflow': self.workflow, 'objective': self.objective, 'started': self.started,
+                        'ready': [node_id, *ready], 'processed': sorted(processed - {node_id}),
+                        'remaining': remaining, 'failures': failures, 'node_states': self.node_states,
+                        'outputs': self.outputs, 'active_edges': sorted(self.active_edges),
+                        'recovery_events': self.recovery_events, 'node_attempts': self.node_attempts,
+                    }, self._public_states())
+                    return 'waiting_approval'
                 try:
-                    result = self._execute_node(node, payload)
+                    if resuming_node:
+                        self._resumed_approval, approval = approval, None
+                    precomputed = prefetched.pop(node_id, None)
+                    result = self._execute_node(node, payload, precomputed=precomputed) if precomputed is not None else self._execute_node(node, payload)
                     self.outputs[node_id] = result
                     handles = result.get('_handles', ['out']) if isinstance(result, dict) else ['out']
                     state_status = 'warning' if isinstance(result, dict) and result.get('_warning') else 'success'
@@ -204,6 +266,8 @@ class WorkflowEngine:
                     handles = ['error']
                     self._set_state(node_id, 'failed', error=str(exc), attempts=self.node_attempts.get(node_id, 1))
                     self._event('node_failed', f'{node["title"]} failed after {self.node_attempts.get(node_id, 1)} attempt(s): {exc}', node_id)
+                finally:
+                    self._resumed_approval = None
                 self.node_states[node_id].pop('_started_ts', None)
 
             for edge in outgoing[node_id]:
@@ -229,12 +293,17 @@ class WorkflowEngine:
         return 'completed'
 
     # ------------------------------------------------------------- node runner
-    def _execute_node(self, node: dict[str, Any], payload: Any) -> dict[str, Any]:
+    def _mark_node_started(self, node: dict[str, Any], status: str = 'running') -> None:
+        node_id = node['id']
+        self.node_states[node_id]['_started_ts'] = time.time()
+        self._set_state(node_id, status, started_at=datetime.now(timezone.utc).isoformat())
+        self._event('node_started', f'Running {node["title"]}', node_id, data={'type': node['type']})
+
+    def _execute_node(self, node: dict[str, Any], payload: Any, *, precomputed: CheckOutcome | None = None) -> dict[str, Any]:
         node_id = node['id']
         node_type = node['type']
-        self.node_states[node_id]['_started_ts'] = time.time()
-        self._set_state(node_id, 'running', started_at=datetime.now(timezone.utc).isoformat())
-        self._event('node_started', f'Running {node["title"]}', node_id, data={'type': node_type})
+        if self._resumed_approval is None and precomputed is None:
+            self._mark_node_started(node)
         handler = getattr(self, f'_node_{node_type}', None)
         if not handler:
             raise ValueError(f'No executor is registered for node type {node_type}')
@@ -248,7 +317,12 @@ class WorkflowEngine:
             self.node_attempts[node_id] = attempt
             self._check_cancel()
             try:
-                result = handler(node, payload)
+                if attempt == 1 and precomputed is not None:
+                    if precomputed.error is not None:
+                        raise precomputed.error
+                    result = precomputed.value
+                else:
+                    result = handler(node, payload)
                 if not isinstance(result, dict):
                     result = {'value': result}
                 result = dict(result)
@@ -304,6 +378,15 @@ class WorkflowEngine:
                         continue
                     if key not in merged:
                         merged[key] = value
+            check_results = {
+                edge['source']: self.outputs[edge['source']]['verification']
+                for edge in edges
+                if self.nodes_by_id[edge['source']]['type'] == 'testing'
+                and isinstance(self.outputs.get(edge['source'], {}).get('verification'), dict)
+            }
+            if len(check_results) >= 2:
+                # Identical fan-in values whether siblings ran serially or in parallel.
+                merged['parallel_checks'] = check_results
             merged['_sources'] = [edge['source'] for edge in edges]
             return merged
         return {'items': payloads}
@@ -1135,24 +1218,15 @@ class WorkflowEngine:
             approval_id = None
             self._event('approval_auto', 'Approval auto-granted in demo mode', node['id'])
         else:
-            approval = self.store.create_approval(self.run_id, node['id'], prompt)
+            approval = self._resumed_approval
+            if approval is None or approval['node_id'] != node['id']:
+                raise RuntimeError('Approval requires a claimed durable checkpoint')
             approval_id = approval['id']
-            self.store.update_run(self.run_id, status='waiting_approval')
-            self._event('approval_required', prompt, node['id'], data={'approval_id': approval_id})
-            timeout = max(10, min(3600, int(config.get('timeout_seconds', 300) or 300)))
-            deadline = time.time() + timeout
-            self.control.approval_event.clear()
-            self.control.approval_decision = None
-            while time.time() < deadline:
-                self._check_cancel()
-                if self.control.approval_event.wait(0.35):
-                    break
-            self.store.update_run(self.run_id, status='running')
-            if not self.control.approval_event.is_set():
-                self.store.decide_approval(approval_id, 'rejected', 'Approval timed out')
-                raise TimeoutError(f'Human approval timed out after {timeout} seconds')
-            decision = self.control.approval_decision or 'rejected'
-            note = 'Resolved through the approval API.'
+            if approval.get('timed_out'):
+                self._event('approval_timed_out', 'Human approval timed out', node['id'], data={'approval_id': approval_id})
+                raise TimeoutError('Human approval timed out')
+            decision = approval['decision']
+            note = approval.get('note') or ''
             self._event('approval_resolved', f'Human decision: {decision}', node['id'], data={'approval_id': approval_id, 'decision': decision})
         approved = decision == 'approved'
         return {

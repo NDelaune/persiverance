@@ -8,6 +8,7 @@
   <title>Perseverance — Autonomous Workflow Studio</title>
   <link rel="stylesheet" href="/styles.css">
   <link rel="stylesheet" href="/expense.css">
+  <link rel="stylesheet" href="/test-replay.css">
 </head>
 <body>
   <svg class="svg-sprite" aria-hidden="true">
@@ -69,6 +70,7 @@
         <button class="tb-btn" data-open="templates"><svg class="icon"><use href="#i-layers"/></svg><span>Templates</span></button>
         <button class="tb-btn" data-open="memory"><svg class="icon"><use href="#i-memory"/></svg><span>Memory</span></button>
         <button class="tb-btn" id="expense-open" type="button" title="Import Expenses" aria-label="Import Expenses"><svg class="icon" aria-hidden="true"><use href="#i-chart"/></svg><span>Import Expenses</span></button>
+        <button class="tb-btn" id="test-replay-open" type="button" title="Test &amp; Replay" aria-label="Test &amp; Replay"><svg class="icon" aria-hidden="true"><use href="#i-check"/></svg><span>Test &amp; Replay</span></button>
         <button class="tb-btn" data-open="history"><svg class="icon"><use href="#i-clock"/></svg><span>Runs</span></button>
         <button class="tb-btn tb-ai" data-open="architect"><svg class="icon"><use href="#i-sparkles"/></svg><span>AI Architect</span></button>
         <button class="run-btn" id="run-button"><svg class="icon"><use href="#i-play"/></svg><span>Run workflow</span><kbd>⌘↵</kbd></button>
@@ -259,7 +261,56 @@
     </div>
   </dialog>
 
+  <dialog class="expense-dialog test-replay-dialog" id="test-replay-dialog" aria-labelledby="test-replay-title">
+    <header class="expense-head">
+      <div>
+        <p class="expense-kicker">PERSEVERANCE / RELIABILITY</p>
+        <h2 id="test-replay-title">Test &amp; Replay</h2>
+        <p id="test-replay-workflow"></p>
+      </div>
+      <button class="expense-button" id="test-replay-close" type="button" autofocus>Close</button>
+    </header>
+    <div class="expense-body">
+      <p class="test-guide">Fixtures capture the saved workflow when you create them. Replay uses the selected run’s saved snapshot. Dry runs don’t edit the live graph or contact a live model (AI steps use offline behavior). They use isolated memory, not your workflow’s live memory. Use sample data, not credentials or sensitive records.</p>
+      <p id="test-replay-status" role="status"></p>
+      <p class="expense-error" id="test-replay-error" role="alert" hidden></p>
+      <div id="test-replay-content" aria-busy="false">
+        <section class="expense-section">
+          <h3>Saved test fixtures</h3>
+          <p class="expense-muted">A fixture saves an objective and the outcomes you expect to see.</p>
+          <form id="test-fixture-form">
+            <label for="test-fixture-name">Name</label>
+            <input id="test-fixture-name" required maxlength="120" placeholder="Expense smoke test">
+            <label for="test-fixture-objective">Objective</label>
+            <textarea id="test-fixture-objective" required maxlength="1000" rows="2" placeholder="Use sample data to verify the expense report."></textarea>
+            <label for="test-fixture-expected">Expected results <small>(optional JSON)</small></label>
+            <textarea class="test-code" id="test-fixture-expected" rows="3" spellcheck="false" aria-describedby="test-fixture-help" placeholder='{"status":"completed","metrics":{},"nodes":{}}'></textarea>
+            <p class="expense-muted" id="test-fixture-help">Use <code>status</code>, <code>metrics</code> and/or <code>nodes</code> (node IDs mapped to status). If you omit status, the test expects the run to complete successfully.</p>
+            <button class="expense-button expense-primary" type="submit">Save fixture</button>
+          </form>
+          <ul class="test-list" id="test-fixture-list"></ul>
+        </section>
+        <section class="expense-section">
+          <h3>Replay a previous run</h3>
+          <form class="expense-actions" id="test-replay-form">
+            <label for="test-replay-run">Recent run</label>
+            <select id="test-replay-run" required></select>
+            <button class="expense-button" type="submit">Replay selected run (dry run)</button>
+          </form>
+        </section>
+        <section class="expense-section">
+          <div class="test-section-head">
+            <h3>Saved evaluations</h3>
+            <button class="expense-button" id="test-replay-refresh" type="button">Refresh results and runs</button>
+          </div>
+          <ul class="test-list" id="test-evaluation-list"></ul>
+        </section>
+      </div>
+    </div>
+  </dialog>
+
   <script src="/app.js" defer></script>
   <script src="/expense.js" defer></script>
+  <script src="/test-replay.js" defer></script>
 </body>
 </html>

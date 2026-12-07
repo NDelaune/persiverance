@@ -1,6 +1,7 @@
 """Stdlib HTTP server for Project Perseverance."""
 from __future__ import annotations
 
+import errno
 import json
 import mimetypes
 import os
@@ -20,6 +21,8 @@ from .audit import audit_workflow
 from .engine import RunControl, WorkflowEngine
 from .expense_compare import compare_reports
 from .llm import OllamaClient
+from .security import validate_workflow
+from .replay import ReplayService
 from .store import Store
 from .templates import BUILDERS, TEMPLATE_META, architect_workflow, catalog, instantiate
 
@@ -47,29 +50,82 @@ class RunManager:
         self.data_dir = data_dir
         self.lock = threading.Lock()
         self.controls: dict[str, RunControl] = {}
+        self.workers: dict[str, threading.Thread] = {}
+        self.closing = False
+        self.approval_timers: dict[str, threading.Timer] = {}
+
+    def restore_approvals(self) -> None:
+        self.store.recover_approval_checkpoints()
+        with self.lock:
+            for run_id in self.store.waiting_approval_runs():
+                self._dispatch_approval_locked(run_id)
 
     def start(self, workflow: dict[str, Any], objective: str = "") -> dict[str, Any]:
-        run = self.store.create_run(
-            workflow["id"],
-            workflow["name"],
-            objective or str(workflow.get("description") or ""),
-        )
-        control = RunControl()
+        workflow = validate_workflow(workflow, require_trigger=True)
+        objective = WorkflowEngine.run_objective(workflow, objective)
         with self.lock:
-            self.controls[run["id"]] = control
-        thread = threading.Thread(
-            target=self._worker,
-            args=(run["id"], workflow, objective, control),
-            name=f"run-{run["id"]}",
-            daemon=True,
-        )
-        thread.start()
+            if self.closing:
+                raise RuntimeError("Studio is shutting down")
+            run = self.store.create_run(workflow["id"], workflow["name"], objective, workflow=workflow)
+            self._spawn_locked(run["id"], workflow, objective)
         return run
 
-    def _worker(self, run_id: str, workflow: dict[str, Any], objective: str, control: RunControl) -> None:
+    def _spawn_locked(self, run_id: str, workflow: dict[str, Any], objective: str,
+                      checkpoint: dict[str, Any] | None = None, approval: dict[str, Any] | None = None) -> None:
+        control = RunControl()
+        self.controls[run_id] = control
+        thread = threading.Thread(
+            target=self._worker,
+            args=(run_id, workflow, objective, control, checkpoint, approval),
+            name=f"run-{run_id}",
+            daemon=True,
+        )
+        self.workers[run_id] = thread
+        try:
+            thread.start()
+        except BaseException:
+            self.workers.pop(run_id, None)
+            self.controls.pop(run_id, None)
+            raise
+
+    def stop(self) -> list[threading.Thread]:
+        with self.lock:
+            self.closing = True
+            for run_id in list(self.approval_timers):
+                self._clear_timer_locked(run_id)
+            return list(self.workers.values())
+
+    def _clear_timer_locked(self, run_id: str) -> None:
+        timer = self.approval_timers.pop(run_id, None)
+        if timer is not None:
+            timer.cancel()
+
+    def _dispatch_approval_locked(self, run_id: str) -> None:
+        self._clear_timer_locked(run_id)
+        if self.closing or run_id in self.controls:
+            # The pausing worker's finally block checks again before releasing its control.
+            return
+        claim = self.store.claim_approval(run_id, time.time())
+        if claim is not None:
+            checkpoint, approval = claim
+            self._spawn_locked(run_id, checkpoint["workflow"], checkpoint["objective"], checkpoint, approval)
+            return
+        deadline = self.store.approval_deadline(run_id)
+        if deadline is not None:
+            timer = threading.Timer(max(0.01, deadline - time.time()), self._wake_approval, args=(run_id,))
+            timer.daemon = True
+            self.approval_timers[run_id] = timer
+            timer.start()
+
+    def _wake_approval(self, run_id: str) -> None:
+        with self.lock:
+            self._dispatch_approval_locked(run_id)
+
+    def _worker(self, run_id: str, workflow: dict[str, Any], objective: str, control: RunControl,
+                checkpoint: dict[str, Any] | None = None, approval: dict[str, Any] | None = None) -> None:
         try:
             engine = WorkflowEngine(self.store, self.llm, self.data_dir, control)
-            engine.execute(run_id, workflow, objective)
+            engine.execute(run_id, workflow, objective, checkpoint=checkpoint, approval=approval)
         except Exception as exc:
             trace = traceback.format_exc(limit=5)
             try:
@@ -84,27 +140,41 @@ class RunManager:
                 pass
         finally:
             with self.lock:
+                # A newer parked approval has state 'waiting', so cleanup can't remove it.
+                if checkpoint is not None:
+                    self.store.clear_claimed_approval(run_id)
+                if control.cancel_event.is_set():
+                    self._cancel_parked_locked(run_id)
                 self.controls.pop(run_id, None)
+                self.workers.pop(run_id, None)
+                self._dispatch_approval_locked(run_id)
+
+    def _cancel_parked_locked(self, run_id: str) -> bool:
+        if not self.store.cancel_waiting_approval(run_id):
+            return False
+        self._clear_timer_locked(run_id)
+        self.store.add_event(run_id, "run_cancelled", "Run cancelled by user")
+        return True
 
     def cancel(self, run_id: str) -> bool:
         with self.lock:
+            if self._cancel_parked_locked(run_id):
+                return True
             control = self.controls.get(run_id)
-        if not control:
-            return False
-        control.cancel()
-        return True
+            if not control:
+                return False
+            control.cancel()
+            return True
 
     def resolve_approval(self, approval: dict[str, Any], decision: str, note: str = "") -> dict[str, Any] | None:
-        updated = self.store.decide_approval(str(approval["id"]), decision, note)
         with self.lock:
-            control = self.controls.get(str(approval["run_id"]))
-        if control:
-            control.resolve_approval(decision, str(approval["id"]))
-        return updated
+            updated = self.store.record_approval_decision(str(approval["id"]), decision, note, time.time())
+            self._dispatch_approval_locked(str(approval["run_id"]))
+            return updated
 
     def active_count(self) -> int:
         with self.lock:
-            return len(self.controls)
+            return len(self.controls) + len(self.approval_timers)
 
 
 class ServerApp:
@@ -118,8 +188,9 @@ class ServerApp:
             base_url=os.environ.get("OLLAMA_HOST", "http://127.0.0.1:11434"),
             default_model=os.environ.get("OLLAMA_MODEL", "qwen2.5:7b"),
         )
-        self.runs = RunManager(self.store, self.llm, data_dir)
         self.started_at = time.time()
+        self.replays = ReplayService(self.store)
+        self.runs = RunManager(self.store, self.llm, data_dir)
 
     def health(self) -> dict[str, Any]:
         return {
@@ -143,6 +214,7 @@ class ServerApp:
 class Handler(BaseHTTPRequestHandler):
     server_version = "Perseverance/1.0"
     protocol_version = "HTTP/1.1"
+    timeout = 5  # Prevent idle keep-alive clients from blocking shutdown indefinitely.
 
     @property
     def app(self) -> ServerApp:
@@ -205,6 +277,11 @@ class Handler(BaseHTTPRequestHandler):
             raise ApiError(405, "Method not allowed")
 
     def _api_get(self, resource: str, parts: list[str], query: dict[str, list[str]]) -> None:
+        if resource == "workflows" and len(parts) == 4 and parts[3] in {"fixtures", "evaluations"}:
+            key = parts[3]
+            operation = self.app.replays.list_fixtures if key == "fixtures" else self.app.replays.list_evaluations
+            self._send_json({key: self._replay_call(operation, parts[2])})
+            return
         if resource == "expenses" and parts[2:] == ["sample"]:
             examples = self.app.root / "examples"
             self._send_json({
@@ -299,6 +376,20 @@ class Handler(BaseHTTPRequestHandler):
             return default
 
     def _api_post(self, resource: str, parts: list[str], query: dict[str, list[str]]) -> None:
+        if resource == "workflows" and len(parts) == 4 and parts[3] == "fixtures":
+            if self.headers.get_content_type() != "application/json":
+                raise ApiError(415, "Saving a fixture requires application/json")
+            fixture = self._replay_call(self.app.replays.save_fixture, parts[2], self._body())
+            self._send_json({"fixture": fixture}, status=201)
+            return
+        if len(parts) == 4 and (resource, parts[3]) in {("fixtures", "run"), ("runs", "replay")}:
+            if self.headers.get_content_type() != "application/json":
+                raise ApiError(415, "Evaluating a fixture or replay requires application/json")
+            self._body()  # Validate size and JSON; settings come from the saved snapshot.
+            operation = self.app.replays.run_fixture if resource == "fixtures" else self.app.replays.replay_run
+            evaluation = self._replay_call(operation, parts[2])
+            self._send_json({"evaluation": evaluation}, status=201)
+            return
         if resource == "expenses" and parts[2:] == ["review"]:
             if self.headers.get_content_type() != "application/json":
                 raise ApiError(415, "Expense review requires application/json")
@@ -376,7 +467,10 @@ class Handler(BaseHTTPRequestHandler):
             if not workflow:
                 raise ApiError(404, "Workflow not found")
             objective = str(body.get("objective") or "").strip()[:1000]
-            run = self.app.runs.start(workflow, objective)
+            try:
+                run = self.app.runs.start(workflow, objective)
+            except ValueError as exc:
+                raise ApiError(400, f"Workflow cannot run: {exc}")
             self._send_json({"run": run}, status=202)
             return
         if resource == "runs" and len(parts) == 4 and parts[3] == "cancel":
@@ -387,13 +481,7 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(409, f"Run is already {run["status"]}")
             cancelled = self.app.runs.cancel(parts[2])
             if not cancelled:
-                self.app.store.update_run(
-                    parts[2],
-                    status="cancelled",
-                    finished_at=datetime.now(timezone.utc).isoformat(),
-                    error="Cancelled before the worker started",
-                )
-                self.app.store.add_event(parts[2], "run_cancelled", "Cancelled before the worker started")
+                raise ApiError(409, "Run is no longer active")
             self._send_json({"ok": True, "cancelled": True})
             return
         if resource == "approvals" and len(parts) == 4 and parts[3] == "decide":
@@ -407,6 +495,8 @@ class Handler(BaseHTTPRequestHandler):
                 raise ApiError(400, "decision must be approved or rejected")
             note = str(body.get("note") or "").strip()[:1000]
             updated = self.app.runs.resolve_approval(approval, decision, note)
+            if not updated:
+                raise ApiError(409, "Approval already decided, cancelled, or expired")
             self._send_json({"approval": updated, "decision": decision})
             return
         if resource == "memories" and len(parts) == 2:
@@ -472,6 +562,15 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({"ok": True})
             return
         raise ApiError(404, "Unknown API route")
+
+    @staticmethod
+    def _replay_call(operation: Any, *args: Any) -> Any:
+        try:
+            return operation(*args)
+        except KeyError as exc:
+            raise ApiError(404, str(exc.args[0])) from exc
+        except ValueError as exc:
+            raise ApiError(400, str(exc)) from exc
 
     @staticmethod
     def _expense_review(body: dict[str, Any]) -> dict[str, Any]:
@@ -593,9 +692,54 @@ class Handler(BaseHTTPRequestHandler):
             return
 
 
+def _lock_data_dir(data_dir: Path):
+    data_dir.mkdir(parents=True, exist_ok=True)
+    # Keep the inode stable across starts. Closing releases the OS lock; never unlink it.
+    handle = (data_dir / ".perseverance.lock").open("a+b")
+    try:
+        if os.name == "nt":
+            import msvcrt
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        else:
+            import fcntl
+            fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError as exc:
+        handle.close()
+        if exc.errno in {errno.EACCES, errno.EAGAIN, errno.EDEADLK}:
+            raise OSError(f"Another studio is already using this data folder: {data_dir}") from exc
+        raise
+    return handle
+
+
 class PerseveranceHTTPServer(ThreadingHTTPServer):
-    daemon_threads = True
+    # Join bounded-time HTTP handlers so the lock is not released during a request mutation.
+    daemon_threads = False
     allow_reuse_address = True
+    data_lock = None
+
+    def server_close(self) -> None:
+        super().server_close()
+        handle = self.data_lock
+        if handle is None:
+            return
+        self.data_lock = None
+        app = getattr(self, "app", None)
+        workers = app.runs.stop() if app is not None else []
+        if not workers:
+            handle.close()
+            return
+
+        def release_after_workers() -> None:
+            try:
+                for worker in workers:
+                    worker.join()
+            finally:
+                handle.close()
+
+        # Do not stall Ctrl+C on a model call. The process retains its lock while any
+        # worker can still write; the kernel also releases it on process exit.
+        threading.Thread(target=release_after_workers, daemon=True).start()
 
 
 def create_server(
@@ -604,9 +748,20 @@ def create_server(
     root: Path = ROOT,
     data_dir: Path = DATA_DIR,
 ) -> PerseveranceHTTPServer:
-    app = ServerApp(root=root, data_dir=data_dir)
-    httpd = PerseveranceHTTPServer((host, port), Handler)
-    httpd.app = app  # type: ignore[attr-defined]
+    data_dir = data_dir.expanduser().resolve()
+    handle = _lock_data_dir(data_dir)
+    try:
+        httpd = PerseveranceHTTPServer((host, port), Handler)
+    except BaseException:
+        handle.close()
+        raise
+    httpd.data_lock = handle
+    try:
+        httpd.app = ServerApp(root=root, data_dir=data_dir)  # type: ignore[attr-defined]
+        httpd.app.runs.restore_approvals()  # type: ignore[attr-defined]
+    except BaseException:
+        httpd.server_close()
+        raise
     return httpd
 
 

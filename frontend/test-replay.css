@@ -1,0 +1,65 @@
+.test-replay-dialog .test-guide {
+  padding: 10px 12px;
+  border: 1px solid var(--accent-line);
+  background: var(--accent-dim);
+  border-radius: var(--radius-sm);
+}
+.test-replay-dialog :is(#test-replay-status:not(:empty),#test-replay-error) {
+  margin-top: 12px;
+}
+.test-replay-dialog #test-fixture-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 2fr);
+  align-items: start;
+  gap: 8px 12px;
+  margin: 14px 0;
+}
+.test-replay-dialog #test-fixture-form :is(p, button) { grid-column: 2; }
+.test-replay-dialog :is(label, summary) { font-weight: 600; }
+.test-replay-dialog :is(input, textarea, select) {
+  min-height: 36px;
+  padding: 7px 10px;
+  min-width: 0;
+  max-width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  color: var(--text);
+}
+.test-replay-dialog :is(.test-code, pre) { font-family: var(--mono); }
+.test-replay-dialog textarea { resize: vertical; }
+.test-replay-dialog .test-section-head, .test-replay-dialog .test-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+}
+.test-replay-dialog .test-list {
+  list-style: none;
+  padding: 0;
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+}
+.test-replay-dialog .test-card {
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--bg-elevated);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.test-replay-dialog :is(.test-card p, .test-card details, .test-diff) { margin-top: 6px; }
+.test-replay-dialog .test-diff { padding: 6px 8px; border-left: 2px solid var(--accent-line); }
+.test-replay-dialog .test-card pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 4px 0;
+}
+.test-replay-dialog [data-result="passed"] { color: #86efac; }
+.test-replay-dialog [data-result="failed"] { color: #fda4af; }
+@media(max-width: 560px) {
+  .test-replay-dialog #test-fixture-form { grid-template-columns: 1fr; }
+  .test-replay-dialog #test-fixture-form :is(p, button) { grid-column: 1; }
+}

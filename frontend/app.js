@@ -323,6 +323,16 @@
       </div>`).join("");
   }
 
+  document.getElementById("test-replay-open").addEventListener("click", () => {
+    if (!state.workflow) {
+      showToast("Open a workflow before using Test & Replay.", "warn");
+      return;
+    }
+    document.dispatchEvent(new CustomEvent("persev:test-replay", {
+      detail: { id: state.workflow.id, name: state.workflow.name },
+    }));
+  });
+
   async function openWorkflow(workflowId, options = {}) {
     if (!workflowId) return;
     if (state.running && !options.initial) {
@@ -2837,6 +2847,7 @@
   }
 
   function handleKeyDown(event) {
+    if (document.querySelector("dialog[open]")) return;
     const target = event.target;
     const typing = target && (/^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName) || target.isContentEditable);
     const modifier = event.ctrlKey || event.metaKey;
